@@ -1,0 +1,24 @@
+# Vendored upstream source (cloned, not committed)
+.vendor/
+
+# Secrets & credentials — never commit
+*.tfvars
+!example.tfvars
+*-credentials.json
+1password-credentials.json
+.env
+.env.*
+*.key
+*.pem
+service-account*.json
+adc.json
+
+# Terraform
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+
+# OS / editor
+.DS_Store

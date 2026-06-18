@@ -1,0 +1,99 @@
+# Centaur PONG-smoke values for GKE.
+# Goal: minimal, functional deploy to prove a real agent turn (Codex -> "PONG").
+# Strategy: pull prebuilt public images from ghcr pinned to one commit, bundled
+# ParadeDB, env secret source (OPENAI_API_KEY lives in centaur-infra-env), Slack
+# and NetworkPolicy disabled to cut moving parts for the first smoke.
+#
+# Image tag is pinned to the commit our vendored chart is on (f1de2c9) so chart
+# and images are aligned. Bump all four together when upgrading.
+
+secretManager:
+  existingSecretName: centaur-infra-env
+  envPrefix: ""
+
+# REQUIRED for env secret source: api-rs mounts this secret into the per-sandbox
+# iron-proxy pods it spawns (passed as KUBERNETES_BOOTSTRAP_SECRET_NAME), which is
+# how OPENAI_API_KEY reaches the proxy that injects it on the OpenAI call.
+secrets:
+  bootstrapSecretName: centaur-infra-env
+
+# No tools for the PONG smoke. The bundled tool set includes two pg_dsn secrets
+# (company_context + a readonly DSN) that both target database "centaur", which
+# iron-control rejects with a uniqueness violation ("database has already been
+# taken"), crash-looping api-rs. Codex needs no tools to reply PONG. Disabling
+# toolServer also lets us drop the repo-cache hostPath DaemonSet.
+toolServer:
+  enabled: false
+
+repoCache:
+  enabled: false
+
+firewall:
+  existingCaSecretName: centaur-firewall-ca
+  existingCaKeySecretName: centaur-firewall-ca-key
+
+ironProxy:
+  secretSource: env
+  image:
+    repository: ghcr.io/paradigmxyz/centaur/centaur-iron-proxy
+    tag: main-sha-f1de2c9
+    pullPolicy: IfNotPresent
+
+apiRs:
+  image:
+    repository: ghcr.io/paradigmxyz/centaur/centaur-api-rs
+    tag: main-sha-f1de2c9
+    pullPolicy: IfNotPresent
+  runMigrations: true
+  sandboxBackend: agent-k8s
+  # One warm sandbox is enough to prove PONG; fewer multi-GB image pulls.
+  sandboxWarmPoolSize: 1
+
+sandbox:
+  image:
+    repository: ghcr.io/paradigmxyz/centaur/centaur-agent
+    tag: main-sha-f1de2c9
+    pullPolicy: IfNotPresent
+  harnessEngine: codex
+  codexAuthMode: api_key
+  # No gVisor for the spike; revisit runtimeClassName: gvisor for production.
+  runtimeClassName: ""
+
+# agent-sandbox controller + CRDs (required by the agent-k8s sandbox backend).
+agentSandbox:
+  enabled: true
+
+# Bundled ParadeDB (pg_search/pg_cron) — standard Cloud SQL can't provide these.
+postgres:
+  enabled: true
+  persistence:
+    # Mount a subdirectory of the PVC, not the volume root: GKE PD volumes are
+    # ext4 with a lost+found dir at the root, which makes initdb refuse to
+    # initialize ("directory exists but is not empty").
+    subPath: pgdata
+
+# Not needed to prove PONG (the smoke hits the agent API directly). Enable in the
+# next milestone with real SLACK_* secrets + the ghcr slackbot image.
+slackbotv2:
+  enabled: false
+
+discordbot:
+  enabled: false
+
+# Required at this commit: api-rs fails fast if iron-proxy is enabled without
+# iron-control (console). The chart's "falls back to static proxy config" note
+# is stale for f1de2c9. Console provisions its own logical DB on the bundled
+# Postgres and brokers the per-sandbox proxy credentials.
+console:
+  enabled: true
+  image:
+    repository: ghcr.io/paradigmxyz/centaur/centaur-console
+    tag: main-sha-f1de2c9
+    pullPolicy: IfNotPresent
+
+# Disabled for the first smoke to remove an enforcement failure mode. For
+# production, set enabled: true AND apiServerPort: 443 (GKE API server endpoint
+# listens on 443, not the chart default 6443).
+networkPolicy:
+  enabled: false
+  apiServerPort: 443
