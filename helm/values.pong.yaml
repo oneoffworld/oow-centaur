@@ -17,16 +17,29 @@ secretManager:
 secrets:
   bootstrapSecretName: centaur-infra-env
 
-# No tools for the PONG smoke. The bundled tool set includes two pg_dsn secrets
-# (company_context + a readonly DSN) that both target database "centaur", which
-# iron-control rejects with a uniqueness violation ("database has already been
-# taken"), crash-looping api-rs. Codex needs no tools to reply PONG. Disabling
-# toolServer also lets us drop the repo-cache hostPath DaemonSet.
+# Tool server: serves the bundled tools tree (paradigmxyz/centaur is public, so
+# the clone needs no token) to sandboxes. ref is pinned to the same commit as the
+# images so the creds api-rs grants match the tools the sandbox installs.
+#
+# api-rs seeds a pg_dsn secret for the company_context tool (database ai_v2) into
+# the console on startup. The console enforces uniqueness on (database, namespace),
+# so any pre-existing DSN row on ai_v2 must be cleared first or seeding 422s and
+# crash-loops api-rs. We cleared the stale rows from the earlier attempt before
+# enabling this.
 toolServer:
-  enabled: false
+  enabled: true
+  repo: paradigmxyz/centaur
+  ref: f1de2c9b0bbe630fa097274104100edab66234db
+  subdir: tools
 
+# REQUIRED whenever toolServer is enabled: the api-rs image ships without git, so
+# it cannot clone the tools repo itself (it crashes with a bare "Io NotFound" when
+# it tries). api-rs only skips its own git clone when KUBERNETES_TOOLS_REPO_CACHE_PATH
+# is set, which the chart sets only when repoCache.enabled=true. This DaemonSet
+# (git-capable sandbox image) clones paradigmxyz/centaur@<ref> into a hostPath that
+# both api-rs and sandboxes read. hostPath is why we run GKE Standard, not Autopilot.
 repoCache:
-  enabled: false
+  enabled: true
 
 firewall:
   existingCaSecretName: centaur-firewall-ca
@@ -72,10 +85,16 @@ postgres:
     # initialize ("directory exists but is not empty").
     subPath: pgdata
 
-# Not needed to prove PONG (the smoke hits the agent API directly). Enable in the
-# next milestone with real SLACK_* secrets + the ghcr slackbot image.
+# Slack ingress (Athena). HTTP Events API mode — reachable publicly via the GCE
+# ingress at https://athena.oneoff.world/api/slack/events. Reads SLACK_BOT_TOKEN,
+# SLACK_SIGNING_SECRET, SLACKBOT_API_KEY from centaur-infra-env.
 slackbotv2:
-  enabled: false
+  enabled: true
+  userName: athena
+  image:
+    repository: ghcr.io/paradigmxyz/centaur/centaur-slackbotv2
+    tag: main-sha-f1de2c9
+    pullPolicy: IfNotPresent
 
 discordbot:
   enabled: false
