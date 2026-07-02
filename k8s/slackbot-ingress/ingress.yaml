@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: centaur-slackbot
+  namespace: centaur
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "centaur-slackbot-ip"
+    networking.gke.io/managed-certificates: "centaur-slackbot-cert"
+spec:
+  rules:
+    - host: athena.oneoff.world
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: centaur-slackbot-public
+                port:
+                  number: 3001

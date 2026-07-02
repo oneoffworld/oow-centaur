@@ -1,0 +1,11 @@
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: centaur-slackbot-cert
+  namespace: centaur
+spec:
+  # Google-managed cert. The host is an A record (athena.oneoff.world ->
+  # 8.233.158.165, the reserved global static IP centaur-slackbot-ip) added in
+  # GoDaddy DNS, which Google validates via the load balancer.
+  domains:
+    - athena.oneoff.world
