@@ -4,8 +4,9 @@
 # ParadeDB, env secret source (OPENAI_API_KEY lives in centaur-infra-env), Slack
 # and NetworkPolicy disabled to cut moving parts for the first smoke.
 #
-# Image tag is pinned to the commit our vendored chart is on (f1de2c9) so chart
-# and images are aligned. Bump all four together when upgrading.
+# Image tag is pinned to the commit our vendored chart is on (release 0.1.83 =
+# a41ad46, tag sha-a41ad46) so chart and images are aligned. Bump the five image
+# tags + toolServer ref together when upgrading.
 
 secretManager:
   existingSecretName: centaur-infra-env
@@ -29,7 +30,7 @@ secrets:
 toolServer:
   enabled: true
   repo: paradigmxyz/centaur
-  ref: f1de2c9b0bbe630fa097274104100edab66234db
+  ref: a41ad46afc4c7914d77db69a5ca10b2b7d2f735b
   subdir: tools
 
 # REQUIRED whenever toolServer is enabled: the api-rs image ships without git, so
@@ -49,28 +50,77 @@ ironProxy:
   secretSource: env
   image:
     repository: ghcr.io/paradigmxyz/centaur/centaur-iron-proxy
-    tag: main-sha-f1de2c9
+    tag: sha-a41ad46
     pullPolicy: IfNotPresent
 
 apiRs:
   image:
     repository: ghcr.io/paradigmxyz/centaur/centaur-api-rs
-    tag: main-sha-f1de2c9
+    tag: sha-a41ad46
     pullPolicy: IfNotPresent
   runMigrations: true
   sandboxBackend: agent-k8s
   # One warm sandbox is enough to prove PONG; fewer multi-GB image pulls.
   sandboxWarmPoolSize: 1
+  # Slack ETL: sync public + member private channel history into Postgres, then
+  # project into company_context_documents (ai_v2) for cross-thread agent memory.
+  # SLACK_ETL_TOKEN (xoxp user token) lives in centaur-infra-env; the slack tool
+  # declares it as an optional http secret and iron-proxy injects it on slack.com
+  # calls.
+  #
+  # As of chart 0.1.80 (#821) ETL is first-class under apiRs.etl.* — the chart
+  # renders the api-rs schedule env AND derives the workflow-host passthrough list
+  # from this same block, so the old apiRs.extraEnv SLACK_ETL_ENABLED +
+  # SESSION_SANDBOX_PASSTHROUGH_ENV hack is no longer needed.
+  etl:
+    slack:
+      enabled: true
+  extraEnv:
+    # COLD-START RACE FIX (no fork). Each ETL run cold-creates a fresh
+    # workflow-host sandbox + iron-proxy; the Slack SDK fires conversations.list
+    # ~1s after startup, before that new proxy's tunnel is routable, and
+    # _retry_on_ratelimit only retries rate-limits (not connection errors), so
+    # the first call dies with ECONNREFUSED. The 0.1.83 cold-create barrier
+    # (#751) only proves the proxy *config* is synced (acked in ~36ms in our
+    # tests), not that the sandbox->proxy tunnel is reachable — so the race
+    # survives. Empirically confirmed still failing after a full state wipe +
+    # clean reinstall, which rules out accumulated cruft.
+    #
+    # WORKFLOW_HOST_SANDBOX=false runs workflows in-process inside api-rs
+    # (run_python_workflow_host_local) instead of a per-run sandbox, so there is
+    # no fresh proxy to race — the ETL uses api-rs's own long-settled egress.
+    # api-rs already carries SLACK_ETL_TOKEN and has unrestricted :443 egress, so
+    # the Slack calls reach slack.com directly. Trade-off: ALL workflows now run
+    # in-process (no sandbox isolation); acceptable here since this is trusted
+    # first-party ETL code, which upstream explicitly supports.
+    WORKFLOW_HOST_SANDBOX: "false"
 
 sandbox:
   image:
     repository: ghcr.io/paradigmxyz/centaur/centaur-agent
-    tag: main-sha-f1de2c9
+    tag: sha-a41ad46
     pullPolicy: IfNotPresent
   harnessEngine: codex
   codexAuthMode: api_key
   # No gVisor for the spike; revisit runtimeClassName: gvisor for production.
   runtimeClassName: ""
+  # Centaur's agent image defaults to "Centaur AI <ai@centaur.local>", which
+  # Vercel/GitHub cannot map to a real user (preview deploys show "Blocked").
+  # GIT_* env vars override author/committer on every git commit in sandboxes.
+  extraEnv:
+    GIT_AUTHOR_NAME: "Alexandros Hatzopoulos"
+    GIT_AUTHOR_EMAIL: "alex@oneoff.world"
+    GIT_COMMITTER_NAME: "Alexandros Hatzopoulos"
+    GIT_COMMITTER_EMAIL: "alex@oneoff.world"
+    # COST CONTROL: the baked harness/codex/config.toml ships service_tier="fast",
+    # which codex normalizes to OpenAI's "priority" tier (2.5x standard rates:
+    # $12.50/$1.25/$75 per 1M in/cached/out for gpt-5.5). Athena is an async
+    # background agent where latency is irrelevant, so override to "flex"
+    # ($2.50/$0.25/$15 — ~5x cheaper than priority, half of standard). The sandbox
+    # entrypoint deep-merges CODEX_CONFIG_OVERLAY (TOML) over the baked config, so
+    # this changes only service_tier without forking config.toml.
+    CODEX_CONFIG_OVERLAY: |
+      service_tier = "flex"
 
 # agent-sandbox controller + CRDs (required by the agent-k8s sandbox backend).
 agentSandbox:
@@ -93,7 +143,7 @@ slackbotv2:
   userName: athena
   image:
     repository: ghcr.io/paradigmxyz/centaur/centaur-slackbotv2
-    tag: main-sha-f1de2c9
+    tag: sha-a41ad46
     pullPolicy: IfNotPresent
 
 discordbot:
@@ -107,7 +157,7 @@ console:
   enabled: true
   image:
     repository: ghcr.io/paradigmxyz/centaur/centaur-console
-    tag: main-sha-f1de2c9
+    tag: sha-a41ad46
     pullPolicy: IfNotPresent
 
 # Disabled for the first smoke to remove an enforcement failure mode. For
